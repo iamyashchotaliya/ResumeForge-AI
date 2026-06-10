@@ -1,0 +1,6 @@
+{
+  "name": "ResumeForge AI",
+  "description": "A premium AI-powered Resume Builder and ATS Analyzer SaaS platform to craft outstanding professional CVs.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}

@@ -1,0 +1,45 @@
+{
+  "entities": {
+    "Resume": {
+      "title": "Resume",
+      "description": "User resume data including personal info, experience, etc.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string" },
+        "userId": { "type": "string" },
+        "title": { "type": "string" },
+        "template": { "type": "string" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "data": { "type": "object" }
+      },
+      "required": ["id", "userId", "title"]
+    },
+    "UserProfile": {
+      "title": "UserProfile",
+      "description": "User professional metadata, title, and onboarding completion status.",
+      "type": "object",
+      "properties": {
+        "professionalTitle": { "type": "string" },
+        "location": { "type": "string" },
+        "aboutMe": { "type": "string" },
+        "profileCompleted": { "type": "boolean" }
+      },
+      "required": ["profileCompleted"]
+    }
+  },
+  "firestore": {
+    "/resumes/{resumeId}": {
+      "schema": "Resume",
+      "description": "Collection of user resumes."
+    },
+    "/users/{userId}/profile/info": {
+      "schema": "UserProfile",
+      "description": "User profile document containing title, location, about me."
+    },
+    "/users/{userId}": {
+      "schema": "UserProfile",
+      "description": "User profile direct document lookup fallback."
+    }
+  }
+}
