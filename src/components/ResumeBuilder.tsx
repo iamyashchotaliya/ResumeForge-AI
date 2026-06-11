@@ -808,62 +808,10 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
       };
 
       try {
-        // Collect and sanitize styles (replace oklch with rgb)
-        let cssText = '';
-        const stylesheetElements = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')) as (HTMLStyleElement | HTMLLinkElement)[];
-        
-        stylesheetElements.forEach((el, index) => {
-          let sheetCss = '';
-          try {
-            if (el.tagName.toLowerCase() === 'style') {
-              sheetCss = el.textContent || '';
-            } else {
-              const sheet = el.sheet as CSSStyleSheet | null;
-              if (sheet) {
-                const rules = Array.from(sheet.cssRules || sheet.rules);
-                rules.forEach(rule => {
-                  sheetCss += rule.cssText + '\n';
-                });
-              }
-            }
-          } catch (err) {
-            console.warn(`[PDF Sanitizer] Could not read CSS rules directly from sheet ${index}:`, err);
-            if (el.tagName.toLowerCase() === 'style') {
-              sheetCss = el.textContent || '';
-            }
-          }
-          cssText += sheetCss + '\n';
-        });
-
-        // Replace all oklch() color declarations
-        const sanitizedCss = cssText.replace(/oklch\(([^)]+)\)/g, (match, content) => {
-          try {
-            const parts = content.trim().split(/[\s/]+/);
-            if (parts.length >= 3) {
-              let lStr = parts[0];
-              let cStr = parts[1];
-              let hStr = parts[2];
-              let aStr = parts[3];
-
-              let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
-              let c = parseFloat(cStr);
-              let h = parseFloat(hStr);
-              let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
-
-              if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
-                return oklchToRgb(l, c, h, a);
-              }
-            }
-            return 'rgb(100, 116, 139)';
-          } catch {
-            return 'rgb(100, 116, 139)';
-          }
-        });
-
-        // Copy font links
-        let fontLinks = '';
-        document.querySelectorAll('link[href*="fonts.googleapis.com"], link[href*="fonts.gstatic.com"]').forEach(link => {
-          fontLinks += link.outerHTML + '\n';
+        // Collect unmodified styles
+        let stylesMarkup = '';
+        document.querySelectorAll('style, link[rel="stylesheet"]').forEach(el => {
+          stylesMarkup += el.outerHTML + '\n';
         });
 
         // Create temporary offscreen iframe
@@ -890,10 +838,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
           <html>
             <head>
               <meta charset="utf-8" />
-              ${fontLinks}
-              <style>
-                ${sanitizedCss}
-              </style>
+              ${stylesMarkup}
               <style>
                 body {
                   background: #ffffff !important;
@@ -940,45 +885,87 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         clone.style.setProperty('padding-left', '32px', 'important');
         clone.style.setProperty('padding-right', '32px', 'important');
 
-        // Sanitize inline color references on the clone
-        try {
-          const allChildren = clone.querySelectorAll('*');
-          allChildren.forEach((childEl: any) => {
-            if (childEl && childEl.style && childEl.style.cssText && childEl.style.cssText.includes('oklch')) {
-              const originalInlineCss = childEl.style.cssText;
-              const sanitizedInlineCss = originalInlineCss.replace(/oklch\(([^)]+)\)/g, (match: string, content: string) => {
-                try {
-                  const parts = content.trim().split(/[\s/]+/);
-                  if (parts.length >= 3) {
-                    let lStr = parts[0];
-                    let cStr = parts[1];
-                    let hStr = parts[2];
-                    let aStr = parts[3];
-
-                    let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
-                    let c = parseFloat(cStr);
-                    let h = parseFloat(hStr);
-                    let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
-
-                    if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
-                      return oklchToRgb(l, c, h, a);
-                    }
+        const replaceOklch = (cssValue: string): string => {
+          if (!cssValue || typeof cssValue !== 'string' || !cssValue.includes('oklch')) {
+            return cssValue;
+          }
+          return cssValue.replace(/oklch\(([^)]+)\)/g, (match, content) => {
+            try {
+              // Split by space, comma or slash
+              const parts = content.trim().split(/[\s,]+/);
+              const cleanedParts: string[] = [];
+              parts.forEach(p => {
+                const sub = p.split('/');
+                sub.forEach(s => {
+                  const trimmed = s.trim();
+                  if (trimmed && trimmed !== '/') {
+                    cleanedParts.push(trimmed);
                   }
-                  return 'rgb(100, 116, 139)';
-                } catch {
-                  return 'rgb(100, 116, 139)';
-                }
+                });
               });
-              childEl.style.cssText = sanitizedInlineCss;
+
+              if (cleanedParts.length >= 3) {
+                let lStr = cleanedParts[0];
+                let cStr = cleanedParts[1];
+                let hStr = cleanedParts[2];
+                let aStr = cleanedParts[3];
+
+                let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
+                let c = parseFloat(cStr);
+                let h = parseFloat(hStr);
+                let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
+
+                if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
+                  return oklchToRgb(l, c, h, a);
+                }
+              }
+              return 'rgb(100, 116, 139)';
+            } catch {
+              return 'rgb(100, 116, 139)';
             }
           });
-        } catch (e) {
-          console.warn("[PDF Sanitizer] Inline element traversal error handled safely on clone:", e);
-        }
+        };
 
-        // Grant a 150ms paint window to let the iframe parse the CSS rules inside its separate document cleanly
+        // Grant a 250ms paint window to let the iframe parse the CSS rules inside its separate document cleanly
         setTimeout(() => {
           try {
+            // Traverse all elements inside the cloned tree inside the iframe and sanitize oklch computed styles
+            const iframeWindow = iframe.contentWindow;
+            if (iframeWindow) {
+              const allClonedElements = clone.querySelectorAll('*');
+              // Include the clone top-level element itself
+              const elementsToSanitize = [clone, ...Array.from(allClonedElements)] as HTMLElement[];
+              
+              elementsToSanitize.forEach((elNode: HTMLElement) => {
+                try {
+                  const computed = iframeWindow.getComputedStyle(elNode);
+                  const propertiesToConvert = [
+                    'color',
+                    'background-color',
+                    'border-color',
+                    'border-top-color',
+                    'border-bottom-color',
+                    'border-left-color',
+                    'border-right-color',
+                    'outline-color',
+                    'text-decoration-color',
+                    'fill',
+                    'stroke'
+                  ];
+                  
+                  propertiesToConvert.forEach(prop => {
+                    const value = computed.getPropertyValue(prop);
+                    if (value && typeof value === 'string' && value.includes('oklch')) {
+                      const sanitizedVal = replaceOklch(value);
+                      elNode.style.setProperty(prop, sanitizedVal, 'important');
+                    }
+                  });
+                } catch (err) {
+                  console.warn("[PDF Sanitizer] Failed handling computed oklch for node:", elNode, err);
+                }
+              });
+            }
+
             const usablePageHeight = 800 * (277 / 190);
             let currentHeight = clone.scrollHeight || clone.clientHeight;
             let pageCount = Math.ceil(currentHeight / usablePageHeight);
@@ -1098,7 +1085,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
             showToast("Direct download failed. Initializing standard system print...", "info");
             fallbackToPrint();
           }
-        }, 150);
+        }, 250);
 
       } catch (err: any) {
         setGeneratingPdf(false);
