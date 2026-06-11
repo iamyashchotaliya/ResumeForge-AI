@@ -19,6 +19,8 @@ import ResumeTemplates from './ResumeTemplates';
 import { doc, getDoc, setDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 const getSectionIcon = (sectionId: string) => {
   switch (sectionId) {
     case 'personal': return <User className="w-3.5 h-3.5 shrink-0" />;
@@ -81,7 +83,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
 
           showToast("AI is parsing and restructuring your resume content...", "info");
 
-          const response = await fetch('/api/ai/import-resume', {
+          const response = await fetch(`${API_BASE_URL}/api/ai/import-resume`, {
             method: 'POST',
             headers: {
               'Content-Type': 'application/json',
@@ -182,7 +184,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
     showToast("AI is generating improvement blueprint...", "info");
     console.time('AI:ImproveResume:Network');
     try {
-      const res = await fetch("/api/ai/improve-resume", {
+      const res = await fetch(`${API_BASE_URL}/api/ai/improve-resume`, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
@@ -478,7 +480,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
     console.time('AI:GenerateSummary:Network');
     try {
       const activeSkills = resume?.data.skills.map(s => s.name) || [];
-      const res = await fetch("/api/ai/summary", {
+      const res = await fetch(`${API_BASE_URL}/api/ai/summary`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -521,7 +523,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
     setGeneratingProject(true);
     console.time('AI:GenerateProject:Network');
     try {
-      const res = await fetch("/api/ai/project", {
+      const res = await fetch(`${API_BASE_URL}/api/ai/project`, {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -550,7 +552,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
     setScanningAts(true);
     console.time('AI:AtsScan:Network');
     try {
-      const res = await fetch("/api/ai/ats", {
+      const res = await fetch(`${API_BASE_URL}/api/ai/ats`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resumeData: resume.data, jobDescription })
@@ -586,7 +588,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
     setRunningMatch(true);
     console.time('AI:JobMatch:Network');
     try {
-      const res = await fetch("/api/ai/job-match", {
+      const res = await fetch(`${API_BASE_URL}/api/ai/job-match`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ resumeData: resume.data, jobDescription })

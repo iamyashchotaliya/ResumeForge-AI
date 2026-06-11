@@ -13,6 +13,8 @@ import { Resume, User as UserType, INITIAL_RESUME_DATA } from '../types';
 import { collection, query, where, getDocs, doc, setDoc, deleteDoc } from 'firebase/firestore';
 import { db, auth, handleFirestoreError, OperationType } from '../lib/firebase';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 interface DashboardProps {
   user: UserType;
   onSelectResume: (resumeId: string) => void;
@@ -192,7 +194,7 @@ export default function Dashboard({ user, onSelectResume, onNavigateProfile, onL
       
       try {
         // Isolate ATS evaluation inside its own error boundary to guarantee insertion success even in cases of network limits or API issues
-        const atsScanRes = await fetch('/api/ai/ats', {
+        const atsScanRes = await fetch(`${API_BASE_URL}/api/ai/ats`, {
           method: 'POST',
           headers: {
             'Content-Type': 'application/json'

@@ -16,6 +16,8 @@ import OnboardingModal from './components/OnboardingModal';
 import { auth } from './lib/firebase';
 import { signOut, onAuthStateChanged } from 'firebase/auth';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 export default function App() {
   const [darkMode, setDarkMode] = useState<boolean>(() => {
     try {
@@ -104,7 +106,7 @@ export default function App() {
 
             // Sync user profile to the server database
             try {
-              await fetch("/api/user/profile", {
+              await fetch(`${API_BASE_URL}/api/user/profile`, {
                 method: "PUT",
                 headers: {
                   "Content-Type": "application/json",

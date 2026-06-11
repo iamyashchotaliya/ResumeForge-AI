@@ -11,13 +11,18 @@ import { GoogleGenAI, Type } from "@google/genai";
 import dotenv from "dotenv";
 import bcrypt from "bcryptjs";
 import mammoth from "mammoth";
+import cors from "cors";
 
 dotenv.config();
 
 const app = express();
-const PORT = 3000;
+const PORT = Number(process.env.PORT || 3000);
 
 // Middleware
+app.use(cors({
+  origin: true,
+  credentials: true
+}));
 app.use(express.json({ limit: '10mb' }));
 
 

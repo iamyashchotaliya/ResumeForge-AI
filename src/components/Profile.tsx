@@ -33,6 +33,8 @@ import { auth, db } from '../lib/firebase';
 import { signOut, deleteUser, EmailAuthProvider, reauthenticateWithCredential } from 'firebase/auth';
 import { doc, getDoc, setDoc, deleteDoc, collection, query, where, getDocs } from 'firebase/firestore';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 interface ProfileProps {
   user: UserType;
   onUpdateUser: (user: UserType) => void;
@@ -215,7 +217,7 @@ export default function Profile({ user, onUpdateUser, onBack }: ProfileProps) {
     console.time('Profile:Save:Total');
     try {
       console.time('Profile:Save:BackendUpdate');
-      const res = await fetch("/api/user/profile", {
+      const res = await fetch(`${API_BASE_URL}/api/user/profile`, {
         method: "PUT",
         headers: {
           "Content-Type": "application/json",

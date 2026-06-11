@@ -10,6 +10,8 @@ import { User as UserType } from '../types';
 import { createUserWithEmailAndPassword, signInWithEmailAndPassword, updateProfile, sendPasswordResetEmail, verifyPasswordResetCode, confirmPasswordReset } from 'firebase/auth';
 import { auth } from '../lib/firebase';
 
+const API_BASE_URL = import.meta.env.VITE_API_BASE_URL || '';
+
 interface AuthProps {
   onAuthSuccess: (user: UserType) => void;
   onBack: () => void;
@@ -215,7 +217,7 @@ export default function Auth({ onAuthSuccess, onBack, resetParams, onClearResetP
         // Persist registered username straight to the backend db on signup so it's permanently stored on the server
         try {
           console.time('Auth:Signup:BackendSyncProfile');
-          await fetch("/api/user/profile", {
+          await fetch(`${API_BASE_URL}/api/user/profile`, {
             method: "PUT",
             headers: {
               "Content-Type": "application/json",
@@ -269,7 +271,7 @@ export default function Auth({ onAuthSuccess, onBack, resetParams, onClearResetP
         if (!capitalizedName) {
           try {
             console.time('Auth:Login:BackendResolveProfile');
-            const res = await fetch(`/api/user/profile-by-email?email=${encodeURIComponent(userMail)}`);
+            const res = await fetch(`${API_BASE_URL}/api/user/profile-by-email?email=${encodeURIComponent(userMail)}`);
             if (res.ok) {
               const data = await res.json();
               if (data.fullName) {
