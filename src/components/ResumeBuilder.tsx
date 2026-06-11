@@ -151,6 +151,7 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
   // Custom PDF Filename States
   const [showFilenameModal, setShowFilenameModal] = useState(false);
   const [customFilename, setCustomFilename] = useState('');
+  const [generatingPdf, setGeneratingPdf] = useState(false);
 
   // AI Modal States
   const [aiSummaryModal, setAiSummaryModal] = useState(false);
@@ -754,6 +755,8 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         return;
       }
 
+      setGeneratingPdf(true);
+
       let cleanFileName = '';
       if (specifiedFilename) {
         cleanFileName = specifiedFilename.trim();
@@ -764,100 +767,6 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         const fullName = (data.personalInfo && data.personalInfo.fullName) || 'Resume';
         cleanFileName = `${fullName.replace(/\s+/g, '_')}_CV.pdf`;
       }
-
-      // Optimize page sizing, margins, and page-break rules
-      const options = {
-        margin: [10, 10, 10, 10], // Balanced A4 margin
-        filename: cleanFileName,
-        image: { type: 'jpeg', quality: 0.98 },
-        html2canvas: { 
-          scale: 2.2, 
-          useCORS: true, 
-          letterRendering: true,
-          logging: false,
-          scrollY: 0,
-          scrollX: 0
-        },
-        jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
-        pagebreak: { 
-          mode: ['css', 'legacy'], 
-          avoid: ['.break-inside-avoid', 'h1', 'h2', 'h3'] 
-        }
-      };
-
-      // Cache original styles of the container on screen
-      const originalMinHeight = element.style.minHeight;
-      const originalHeight = element.style.height;
-      const originalBoxShadow = element.style.boxShadow;
-      const originalBorder = element.style.border;
-      const originalWidth = element.style.width;
-      const originalMaxWidth = element.style.maxWidth;
-      const originalMinWidth = element.style.minWidth;
-      const originalPaddingTop = element.style.paddingTop;
-      const originalPaddingBottom = element.style.paddingBottom;
-      const originalPaddingLeft = element.style.paddingLeft;
-      const originalPaddingRight = element.style.paddingRight;
-      const originalOverflow = element.style.overflow;
-      const elementsToRestore: { el: HTMLElement; originalMarginBottom: string }[] = [];
-
-      // Apply temporary print-optimized screen styles before capturing
-      // This allows the container height to fit naturally on a single A4 page if the content is short.
-      element.style.setProperty('min-height', '0px', 'important');
-      element.style.setProperty('height', 'auto', 'important');
-      element.style.setProperty('box-shadow', 'none', 'important');
-      element.style.setProperty('border', 'none', 'important');
-      element.style.setProperty('width', '800px', 'important');
-      element.style.setProperty('max-width', '800px', 'important');
-      element.style.setProperty('min-width', '800px', 'important');
-
-      // Set elegant initial print padding to frame content beautifully on standard A4 page width
-      element.style.setProperty('padding-top', '24px', 'important');
-      element.style.setProperty('padding-bottom', '24px', 'important');
-      element.style.setProperty('padding-left', '32px', 'important');
-      element.style.setProperty('padding-right', '32px', 'important');
-
-      // Calculate initial layout metrics
-      const usablePageHeight = 800 * (277 / 190); // ~1166.3 pixels based on A4 ratio and [10,10,10,10] margins
-      let currentHeight = element.scrollHeight || element.clientHeight;
-      let pageCount = Math.ceil(currentHeight / usablePageHeight);
-      let overflow = currentHeight % usablePageHeight;
-
-      console.log(`[PDF Initial Measurement] Measured height: ${currentHeight}px (usable page height: ${usablePageHeight.toFixed(1)}px), page count: ${pageCount}, overflow: ${overflow.toFixed(1)}px`);
-
-      // Prevent blank final page caused by tiny overflows (padding, margins, subpixel rounding)
-      // Apply safe spacing adjustments only if the overflow is small (<100px) and consists of trailing spacing
-      const overflowThreshold = 100;
-      if (pageCount > 1 && overflow > 0 && overflow < overflowThreshold) {
-        console.log(`[PDF Export Optimization] Tiny trailing overflow of ${overflow.toFixed(1)}px detected (< ${overflowThreshold}px). Applying safe spacing override...`);
-        
-        // 1. Temporarily reduce bottom padding of #resume-container
-        element.style.setProperty('padding-bottom', '4px', 'important');
-        
-        // 2. Temporarily remove the margin-bottom from the last visible section inside columns or containers
-        const trailingDivs = Array.from(element.querySelectorAll('div'))
-          .filter(div => (div.classList.contains('mb-6') || div.classList.contains('print:mb-4')) && !div.nextElementSibling) as HTMLElement[];
-        
-        trailingDivs.forEach(div => {
-          elementsToRestore.push({ el: div, originalMarginBottom: div.style.marginBottom });
-          div.style.setProperty('margin-bottom', '0', 'important');
-        });
-        
-        // Re-measure final layout height and update metrics
-        currentHeight = element.scrollHeight || element.clientHeight;
-        overflow = currentHeight % usablePageHeight;
-        pageCount = Math.ceil(currentHeight / usablePageHeight);
-      }
-
-      // Explicit logs required by specifications: final scrollHeight, usable page height, overflow amount
-      console.log(`[PDF Export Metrics] final scrollHeight: ${currentHeight}px`);
-      console.log(`[PDF Export Metrics] usable page height: ${usablePageHeight.toFixed(1)}px`);
-      console.log(`[PDF Export Metrics] overflow amount: ${overflow.toFixed(1)}px`);
-      console.log(`[PDF Export Metrics] calculated page count: ${pageCount}`);
-
-      // Sanitize OKLCH colors in stylesheets before running html2pdf to prevent html2canvas crashes
-      const originalDisabledStates = new Map();
-      const styleBackups = new Map();
-      const inlineStyleElementsToRestore = new Map();
 
       // Helper function to precisely convert oklch to rgb in JS
       const oklchToRgb = (l: number, c: number, h: number, a?: number) => {
@@ -898,184 +807,144 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         }
       };
 
-      const restoreStyles = () => {
-        // Restore style tags or link disabled states
-        originalDisabledStates.forEach((disabledState, el) => {
-          try {
-            el.disabled = disabledState;
-            const backup = styleBackups.get(el);
-            if (backup !== null && backup !== undefined) {
-              el.textContent = backup;
-            }
-          } catch {}
-        });
-
-        // Remove temporary sanitized style tags
-        const tempElements = document.querySelectorAll('style[data-pdf-temp-style]');
-        tempElements.forEach(item => item.remove());
-
-        // Restore inline element styles
-        inlineStyleElementsToRestore.forEach((originalCss, childEl) => {
-          try {
-            childEl.style.cssText = originalCss;
-          } catch {}
-        });
-
-        // Restore original margins of any adjusted last-child section elements
-        elementsToRestore.forEach(({ el, originalMarginBottom }) => {
-          if (originalMarginBottom) {
-            el.style.marginBottom = originalMarginBottom;
-          } else {
-            el.style.removeProperty('margin-bottom');
-          }
-        });
-
-        // Safe restore of original on-screen styling
-        if (originalMinHeight) {
-          element.style.minHeight = originalMinHeight;
-        } else {
-          element.style.removeProperty('min-height');
-        }
-        if (originalHeight) {
-          element.style.height = originalHeight;
-        } else {
-          element.style.removeProperty('height');
-        }
-        if (originalBoxShadow) {
-          element.style.boxShadow = originalBoxShadow;
-        } else {
-          element.style.removeProperty('box-shadow');
-        }
-        if (originalBorder) {
-          element.style.border = originalBorder;
-        } else {
-          element.style.removeProperty('border');
-        }
-        if (originalWidth) {
-          element.style.width = originalWidth;
-        } else {
-          element.style.removeProperty('width');
-        }
-        if (originalMaxWidth) {
-          element.style.maxWidth = originalMaxWidth;
-        } else {
-          element.style.removeProperty('max-width');
-        }
-        if (originalMinWidth) {
-          element.style.minWidth = originalMinWidth;
-        } else {
-          element.style.removeProperty('min-width');
-        }
-        if (originalPaddingTop) {
-          element.style.paddingTop = originalPaddingTop;
-        } else {
-          element.style.removeProperty('padding-top');
-        }
-        if (originalPaddingBottom) {
-          element.style.paddingBottom = originalPaddingBottom;
-        } else {
-          element.style.removeProperty('padding-bottom');
-        }
-        if (originalPaddingLeft) {
-          element.style.paddingLeft = originalPaddingLeft;
-        } else {
-          element.style.removeProperty('padding-left');
-        }
-        if (originalPaddingRight) {
-          element.style.paddingRight = originalPaddingRight;
-        } else {
-          element.style.removeProperty('padding-right');
-        }
-        if (originalOverflow) {
-          element.style.overflow = originalOverflow;
-        } else {
-          element.style.removeProperty('overflow');
-        }
-      };
-
-      let stylesRestored = false;
-      const restoreStylesWrapper = () => {
-        if (!stylesRestored) {
-          restoreStyles();
-          stylesRestored = true;
-        }
-      };
-
       try {
-        // Find all stylesheets (style and link tags) representing CSS rules
+        // Collect and sanitize styles (replace oklch with rgb)
+        let cssText = '';
         const stylesheetElements = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')) as (HTMLStyleElement | HTMLLinkElement)[];
-
+        
         stylesheetElements.forEach((el, index) => {
-          let cssText = '';
-          
+          let sheetCss = '';
           try {
-            // If it is a style tag, check textContent first for speed and cross-origin avoidance
             if (el.tagName.toLowerCase() === 'style') {
-              cssText = el.textContent || '';
+              sheetCss = el.textContent || '';
             } else {
-              // Check sheet rules
               const sheet = el.sheet as CSSStyleSheet | null;
               if (sheet) {
                 const rules = Array.from(sheet.cssRules || sheet.rules);
                 rules.forEach(rule => {
-                  cssText += rule.cssText + '\n';
+                  sheetCss += rule.cssText + '\n';
                 });
               }
             }
           } catch (err) {
             console.warn(`[PDF Sanitizer] Could not read CSS rules directly from sheet ${index}:`, err);
             if (el.tagName.toLowerCase() === 'style') {
-              cssText = el.textContent || '';
+              sheetCss = el.textContent || '';
             }
           }
+          cssText += sheetCss + '\n';
+        });
 
-          if (cssText && cssText.includes('oklch')) {
-            // Store the original backup & disabled state of this element
-            originalDisabledStates.set(el, el.disabled);
-            styleBackups.set(el, el.tagName.toLowerCase() === 'style' ? el.textContent : null);
+        // Replace all oklch() color declarations
+        const sanitizedCss = cssText.replace(/oklch\(([^)]+)\)/g, (match, content) => {
+          try {
+            const parts = content.trim().split(/[\s/]+/);
+            if (parts.length >= 3) {
+              let lStr = parts[0];
+              let cStr = parts[1];
+              let hStr = parts[2];
+              let aStr = parts[3];
 
-            // Replace all oklch() color declarations in the rules with standard rgb/rgba formulas
-            const sanitizedCss = cssText.replace(/oklch\(([^)]+)\)/g, (match, content) => {
-              try {
-                const parts = content.trim().split(/[\s/]+/);
-                if (parts.length >= 3) {
-                  let lStr = parts[0];
-                  let cStr = parts[1];
-                  let hStr = parts[2];
-                  let aStr = parts[3];
+              let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
+              let c = parseFloat(cStr);
+              let h = parseFloat(hStr);
+              let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
 
-                  let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
-                  let c = parseFloat(cStr);
-                  let h = parseFloat(hStr);
-                  let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
-
-                  if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
-                    return oklchToRgb(l, c, h, a);
-                  }
-                }
-                return 'rgb(100, 116, 139)';
-              } catch {
-                return 'rgb(100, 116, 139)';
+              if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
+                return oklchToRgb(l, c, h, a);
               }
-            });
-
-            // Disable the original stylesheet
-            el.disabled = true;
-
-            // Inject a temporary, fully sanitized style element with rgb colors
-            const tempStyle = document.createElement('style');
-            tempStyle.setAttribute('data-pdf-temp-style', 'true');
-            tempStyle.textContent = sanitizedCss;
-            document.head.appendChild(tempStyle);
+            }
+            return 'rgb(100, 116, 139)';
+          } catch {
+            return 'rgb(100, 116, 139)';
           }
         });
 
-        // Traversal sanitation of inline element style attributes that might contain oklch
+        // Copy font links
+        let fontLinks = '';
+        document.querySelectorAll('link[href*="fonts.googleapis.com"], link[href*="fonts.gstatic.com"]').forEach(link => {
+          fontLinks += link.outerHTML + '\n';
+        });
+
+        // Create temporary offscreen iframe
+        const iframe = document.createElement('iframe');
+        iframe.style.position = 'fixed';
+        iframe.style.left = '-9999px';
+        iframe.style.top = '-9999px';
+        iframe.style.width = '800px';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        iframe.style.visibility = 'hidden';
+        document.body.appendChild(iframe);
+
+        const iframeDoc = iframe.contentDocument || iframe.contentWindow?.document;
+        if (!iframeDoc) {
+          iframe.remove();
+          setGeneratingPdf(false);
+          fallbackToPrint();
+          return;
+        }
+
+        const iframeHtml = `
+          <!DOCTYPE html>
+          <html>
+            <head>
+              <meta charset="utf-8" />
+              ${fontLinks}
+              <style>
+                ${sanitizedCss}
+              </style>
+              <style>
+                body {
+                  background: #ffffff !important;
+                  background-color: #ffffff !important;
+                  color: #111827 !important;
+                  margin: 0 !important;
+                  padding: 0 !important;
+                  width: 800px !important;
+                  font-family: "Inter", system-ui, sans-serif;
+                }
+              </style>
+            </head>
+            <body>
+              <div id="iframe-resume-wrapper" style="width: 800px; background: white;"></div>
+            </body>
+          </html>
+        `;
+
+        iframeDoc.open();
+        iframeDoc.write(iframeHtml);
+        iframeDoc.close();
+
+        // Clone the document container
+        const clone = element.cloneNode(true) as HTMLElement;
+        const wrapper = iframeDoc.getElementById('iframe-resume-wrapper');
+        if (!wrapper) {
+          iframe.remove();
+          setGeneratingPdf(false);
+          fallbackToPrint();
+          return;
+        }
+        wrapper.appendChild(clone);
+
+        // Styling optimizations on the clone
+        clone.style.setProperty('min-height', '0px', 'important');
+        clone.style.setProperty('height', 'auto', 'important');
+        clone.style.setProperty('box-shadow', 'none', 'important');
+        clone.style.setProperty('border', 'none', 'important');
+        clone.style.setProperty('width', '800px', 'important');
+        clone.style.setProperty('max-width', '800px', 'important');
+        clone.style.setProperty('min-width', '800px', 'important');
+        clone.style.setProperty('padding-top', '24px', 'important');
+        clone.style.setProperty('padding-bottom', '24px', 'important');
+        clone.style.setProperty('padding-left', '32px', 'important');
+        clone.style.setProperty('padding-right', '32px', 'important');
+
+        // Sanitize inline color references on the clone
         try {
-          const allChildren = element.querySelectorAll('*');
+          const allChildren = clone.querySelectorAll('*');
           allChildren.forEach((childEl: any) => {
             if (childEl && childEl.style && childEl.style.cssText && childEl.style.cssText.includes('oklch')) {
-              inlineStyleElementsToRestore.set(childEl, childEl.style.cssText);
               const originalInlineCss = childEl.style.cssText;
               const sanitizedInlineCss = originalInlineCss.replace(/oklch\(([^)]+)\)/g, (match: string, content: string) => {
                 try {
@@ -1104,78 +973,136 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
             }
           });
         } catch (e) {
-          console.warn("[PDF Sanitizer] Inline element traversal error handled safely:", e);
+          console.warn("[PDF Sanitizer] Inline element traversal error handled safely on clone:", e);
         }
 
-        let canvasRef: any = null;
-        (window as any).html2pdf()
-          .set(options)
-          .from(element)
-          .toPdf()
-          .get('canvas')
-          .then((canvas: any) => {
-            canvasRef = canvas;
-          })
-          .get('pdf')
-          .then((pdf: any) => {
-            if (!canvasRef) return;
-            const canvasWidth = canvasRef.width;
-            const canvasHeight = canvasRef.height;
-            
-            const pageWidth = 190; // A4 width in mm minus margins (210 - 20)
-            const pageHeight = 277; // A4 height in mm minus margins (297 - 20)
-            
-            const imgWidth = pageWidth;
-            const imgHeight = imgWidth * (canvasHeight / canvasWidth);
-            const pageCount = Math.ceil(imgHeight / pageHeight);
-            
-            const numberOfPagesActuallyAdded = pdf.internal.getNumberOfPages();
-            const heightLeft = imgHeight - pageHeight;
-            
-            // Remaining image height on the last page in mm
-            const remainingHeight = imgHeight % pageHeight;
-            
-            // Requirements: Log the exact metrics for forensic logging
-            console.log(`[PDF Forensic Metrics] canvas width: ${canvasWidth}`);
-            console.log(`[PDF Forensic Metrics] canvas height: ${canvasHeight}`);
-            console.log(`[PDF Forensic Metrics] image width: ${imgWidth}`);
-            console.log(`[PDF Forensic Metrics] image height: ${imgHeight}`);
-            console.log(`[PDF Forensic Metrics] page height: ${pageHeight}`);
-            console.log(`[PDF Forensic Metrics] remaining height: ${remainingHeight}`);
-            console.log(`[PDF Forensic Metrics] page count: ${pageCount}`);
-            
-            // Additional required metrics structure
-            console.log(`[PDF Forensic Metrics] canvas.height: ${canvasHeight}`);
-            console.log(`[PDF Forensic Metrics] imgHeight: ${imgHeight}`);
-            console.log(`[PDF Forensic Metrics] pageHeight: ${pageHeight}`);
-            console.log(`[PDF Forensic Metrics] heightLeft: ${heightLeft}`);
-            console.log(`[PDF Forensic Metrics] pageCount: ${pageCount}`);
-            console.log(`[PDF Forensic Metrics] number of pages actually added: ${numberOfPagesActuallyAdded}`);
-            
-            // Determine if trailing height is less than 50px (At 1px = 190/800 = 0.2375mm, 50px maps to 11.875mm)
-            const thresholdPx = 50;
-            const thresholdMm = thresholdPx * (pageWidth / 800);
-            
-            if (numberOfPagesActuallyAdded > 1 && remainingHeight > 0 && remainingHeight < thresholdMm) {
-              console.log(`[PDF Blank Page Prevention] Remaining height (${remainingHeight.toFixed(3)}mm) is less than 50px equivalent (${thresholdMm.toFixed(3)}mm). Deleting final blank page added by standard loop...`);
-              pdf.deletePage(numberOfPagesActuallyAdded);
-              console.log(`[PDF Blank Page Prevention] Final page removed successfully. Actual page count: ${pdf.internal.getNumberOfPages()}`);
+        // Grant a 150ms paint window to let the iframe parse the CSS rules inside its separate document cleanly
+        setTimeout(() => {
+          try {
+            const usablePageHeight = 800 * (277 / 190);
+            let currentHeight = clone.scrollHeight || clone.clientHeight;
+            let pageCount = Math.ceil(currentHeight / usablePageHeight);
+            let overflow = currentHeight % usablePageHeight;
+
+            console.log(`[PDF Clone Initial Measurement] Measured height: ${currentHeight}px (usable page height: ${usablePageHeight.toFixed(1)}px), page count: ${pageCount}, overflow: ${overflow.toFixed(1)}px`);
+
+            const overflowThreshold = 100;
+            if (pageCount > 1 && overflow > 0 && overflow < overflowThreshold) {
+              console.log(`[PDF Clone Export Optimization] Tiny trailing overflow of ${overflow.toFixed(1)}px detected (< ${overflowThreshold}px). Applying safe spacing override...`);
+              clone.style.setProperty('padding-bottom', '4px', 'important');
+
+              const trailingDivs = Array.from(clone.querySelectorAll('div'))
+                .filter(div => (div.classList.contains('mb-6') || div.classList.contains('print:mb-4')) && !div.nextElementSibling) as HTMLElement[];
+
+              trailingDivs.forEach(div => {
+                div.style.setProperty('margin-bottom', '0', 'important');
+              });
+
+              currentHeight = clone.scrollHeight || clone.clientHeight;
+              overflow = currentHeight % usablePageHeight;
+              pageCount = Math.ceil(currentHeight / usablePageHeight);
             }
-          })
-          .save()
-          .then(() => {
-            restoreStylesWrapper();
-            showToast("PDF downloaded successfully!", "success");
-          })
-          .catch((err: any) => {
-            restoreStylesWrapper();
-            console.error("html2pdf generation error:", err);
+
+            console.log(`[PDF Clone Export Metrics] final scrollHeight: ${currentHeight}px`);
+            console.log(`[PDF Clone Export Metrics] usable page height: ${usablePageHeight.toFixed(1)}px`);
+            console.log(`[PDF Clone Export Metrics] overflow amount: ${overflow.toFixed(1)}px`);
+            console.log(`[PDF Clone Export Metrics] calculated page count: ${pageCount}`);
+
+            const options = {
+              margin: [10, 10, 10, 10],
+              filename: cleanFileName,
+              image: { type: 'jpeg', quality: 0.98 },
+              html2canvas: { 
+                scale: 2.2, 
+                useCORS: true, 
+                letterRendering: true,
+                logging: false,
+                scrollY: 0,
+                scrollX: 0,
+                windowWidth: 800
+              },
+              jsPDF: { unit: 'mm', format: 'a4', orientation: 'portrait' },
+              pagebreak: { 
+                mode: ['css', 'legacy'], 
+                avoid: ['.break-inside-avoid', 'h1', 'h2', 'h3'] 
+              }
+            };
+
+            let canvasRef: any = null;
+            (window as any).html2pdf()
+              .set(options)
+              .from(clone)
+              .toPdf()
+              .get('canvas')
+              .then((canvas: any) => {
+                canvasRef = canvas;
+              })
+              .get('pdf')
+              .then((pdf: any) => {
+                if (!canvasRef) return;
+                const canvasWidth = canvasRef.width;
+                const canvasHeight = canvasRef.height;
+                
+                const pageWidth = 190;
+                const pageHeight = 277;
+                
+                const imgWidth = pageWidth;
+                const imgHeight = imgWidth * (canvasHeight / canvasWidth);
+                const calculatedPageCount = Math.ceil(imgHeight / pageHeight);
+                
+                const numberOfPagesActuallyAdded = pdf.internal.getNumberOfPages();
+                const heightLeft = imgHeight - pageHeight;
+                const remainingHeight = imgHeight % pageHeight;
+                
+                console.log(`[PDF Forensic Metrics] canvas width: ${canvasWidth}`);
+                console.log(`[PDF Forensic Metrics] canvas height: ${canvasHeight}`);
+                console.log(`[PDF Forensic Metrics] image width: ${imgWidth}`);
+                console.log(`[PDF Forensic Metrics] image height: ${imgHeight}`);
+                console.log(`[PDF Forensic Metrics] page height: ${pageHeight}`);
+                console.log(`[PDF Forensic Metrics] remaining height: ${remainingHeight}`);
+                console.log(`[PDF Forensic Metrics] page count: ${calculatedPageCount}`);
+                
+                console.log(`[PDF Forensic Metrics] canvas.height: ${canvasHeight}`);
+                console.log(`[PDF Forensic Metrics] imgHeight: ${imgHeight}`);
+                console.log(`[PDF Forensic Metrics] pageHeight: ${pageHeight}`);
+                console.log(`[PDF Forensic Metrics] heightLeft: ${heightLeft}`);
+                console.log(`[PDF Forensic Metrics] pageCount: ${calculatedPageCount}`);
+                console.log(`[PDF Forensic Metrics] number of pages actually added: ${numberOfPagesActuallyAdded}`);
+                
+                const thresholdPx = 50;
+                const thresholdMm = thresholdPx * (pageWidth / 800);
+                
+                if (numberOfPagesActuallyAdded > 1 && remainingHeight > 0 && remainingHeight < thresholdMm) {
+                  console.log(`[PDF Blank Page Prevention] Remaining height (${remainingHeight.toFixed(3)}mm) is less than 50px equivalent (${thresholdMm.toFixed(3)}mm). Deleting final blank page added by standard loop...`);
+                  pdf.deletePage(numberOfPagesActuallyAdded);
+                  console.log(`[PDF Blank Page Prevention] Final page removed successfully. Actual page count: ${pdf.internal.getNumberOfPages()}`);
+                }
+              })
+              .save()
+              .then(() => {
+                iframe.remove();
+                setGeneratingPdf(false);
+                showToast("PDF downloaded successfully!", "success");
+              })
+              .catch((err: any) => {
+                iframe.remove();
+                setGeneratingPdf(false);
+                console.error("html2pdf generation error:", err);
+                showToast("Direct download failed. Initializing standard system print...", "info");
+                fallbackToPrint();
+              });
+          } catch (err: any) {
+            iframe.remove();
+            setGeneratingPdf(false);
+            console.error("html2pdf processing error:", err);
             showToast("Direct download failed. Initializing standard system print...", "info");
             fallbackToPrint();
-          });
+          }
+        }, 150);
+
       } catch (err: any) {
-        restoreStylesWrapper();
-        console.error("html2pdf generation setup error:", err);
+        setGeneratingPdf(false);
+        console.error("html2pdf setup error:", err);
         showToast("Direct download failed. Initializing standard system print...", "info");
         fallbackToPrint();
       }
@@ -3280,6 +3207,30 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
                 >
                   Download
                 </button>
+              </div>
+            </motion.div>
+          </div>
+        )}
+      </AnimatePresence>
+
+      {/* 4. PDF Generation Progress Loading Overlay */}
+      <AnimatePresence>
+        {generatingPdf && (
+          <div className="fixed inset-0 bg-slate-900/60 dark:bg-slate-950/80 backdrop-blur-md z-50 flex items-center justify-center p-4">
+            <motion.div
+              initial={{ scale: 0.95, opacity: 0 }}
+              animate={{ scale: 1, opacity: 1 }}
+              exit={{ scale: 0.95, opacity: 0 }}
+              className="bg-card border border-border rounded-3xl w-full max-w-sm p-6 shadow-2xl relative flex flex-col items-center text-center space-y-4"
+            >
+              <div className="relative flex items-center justify-center w-16 h-16 rounded-full bg-indigo-50 dark:bg-indigo-950/40 animate-pulse">
+                <RefreshCw className="w-8 h-8 text-indigo-600 dark:text-indigo-400 animate-spin" />
+              </div>
+              <div className="space-y-1.5">
+                <h3 className="font-sans font-bold text-text-primary text-base">Generating PDF Document</h3>
+                <p className="text-xs text-text-secondary font-mono max-w-[280px]">
+                  Cloning layout, matching styling sheets & compiling high-quality vector print...
+                </p>
               </div>
             </motion.div>
           </div>
