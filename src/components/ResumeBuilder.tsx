@@ -855,8 +855,9 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
       console.log(`[PDF Export Metrics] calculated page count: ${pageCount}`);
 
       // Sanitize OKLCH colors in stylesheets before running html2pdf to prevent html2canvas crashes
-      const stylesBackup = new Map();
-      const styleElements = Array.from(document.querySelectorAll('style'));
+      const originalDisabledStates = new Map();
+      const styleBackups = new Map();
+      const inlineStyleElementsToRestore = new Map();
 
       // Helper function to precisely convert oklch to rgb in JS
       const oklchToRgb = (l: number, c: number, h: number, a?: number) => {
@@ -897,40 +898,27 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         }
       };
 
-      styleElements.forEach(el => {
-        const originalText = el.textContent || '';
-        stylesBackup.set(el, originalText);
-        if (originalText.includes('oklch')) {
-          const sanitizedText = originalText.replace(/oklch\(([^)]+)\)/g, (match, content) => {
-            try {
-              const parts = content.trim().split(/[\s/]+/);
-              if (parts.length >= 3) {
-                let lStr = parts[0];
-                let cStr = parts[1];
-                let hStr = parts[2];
-                let aStr = parts[3];
-
-                let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
-                let c = parseFloat(cStr);
-                let h = parseFloat(hStr);
-                let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
-
-                if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
-                  return oklchToRgb(l, c, h, a);
-                }
-              }
-              return 'rgb(100, 116, 139)';
-            } catch {
-              return 'rgb(100, 116, 139)';
-            }
-          });
-          el.textContent = sanitizedText;
-        }
-      });
-
       const restoreStyles = () => {
-        stylesBackup.forEach((origin, el) => {
-          el.textContent = origin;
+        // Restore style tags or link disabled states
+        originalDisabledStates.forEach((disabledState, el) => {
+          try {
+            el.disabled = disabledState;
+            const backup = styleBackups.get(el);
+            if (backup !== null && backup !== undefined) {
+              el.textContent = backup;
+            }
+          } catch {}
+        });
+
+        // Remove temporary sanitized style tags
+        const tempElements = document.querySelectorAll('style[data-pdf-temp-style]');
+        tempElements.forEach(item => item.remove());
+
+        // Restore inline element styles
+        inlineStyleElementsToRestore.forEach((originalCss, childEl) => {
+          try {
+            childEl.style.cssText = originalCss;
+          } catch {}
         });
 
         // Restore original margins of any adjusted last-child section elements
@@ -1005,72 +993,192 @@ export default function ResumeBuilder({ user, resumeId, onBack }: ResumeBuilderP
         }
       };
 
-      let canvasRef: any = null;
-      (window as any).html2pdf()
-        .set(options)
-        .from(element)
-        .toPdf()
-        .get('canvas')
-        .then((canvas: any) => {
-          canvasRef = canvas;
-        })
-        .get('pdf')
-        .then((pdf: any) => {
-          if (!canvasRef) return;
-          const canvasWidth = canvasRef.width;
-          const canvasHeight = canvasRef.height;
+      let stylesRestored = false;
+      const restoreStylesWrapper = () => {
+        if (!stylesRestored) {
+          restoreStyles();
+          stylesRestored = true;
+        }
+      };
+
+      try {
+        // Find all stylesheets (style and link tags) representing CSS rules
+        const stylesheetElements = Array.from(document.querySelectorAll('style, link[rel="stylesheet"]')) as (HTMLStyleElement | HTMLLinkElement)[];
+
+        stylesheetElements.forEach((el, index) => {
+          let cssText = '';
           
-          const pageWidth = 190; // A4 width in mm minus margins (210 - 20)
-          const pageHeight = 277; // A4 height in mm minus margins (297 - 20)
-          
-          const imgWidth = pageWidth;
-          const imgHeight = imgWidth * (canvasHeight / canvasWidth);
-          const pageCount = Math.ceil(imgHeight / pageHeight);
-          
-          const numberOfPagesActuallyAdded = pdf.internal.getNumberOfPages();
-          const heightLeft = imgHeight - pageHeight;
-          
-          // Remaining image height on the last page in mm
-          const remainingHeight = imgHeight % pageHeight;
-          
-          // Requirements: Log the exact metrics for forensic logging
-          console.log(`[PDF Forensic Metrics] canvas width: ${canvasWidth}`);
-          console.log(`[PDF Forensic Metrics] canvas height: ${canvasHeight}`);
-          console.log(`[PDF Forensic Metrics] image width: ${imgWidth}`);
-          console.log(`[PDF Forensic Metrics] image height: ${imgHeight}`);
-          console.log(`[PDF Forensic Metrics] page height: ${pageHeight}`);
-          console.log(`[PDF Forensic Metrics] remaining height: ${remainingHeight}`);
-          console.log(`[PDF Forensic Metrics] page count: ${pageCount}`);
-          
-          // Additional required metrics structure
-          console.log(`[PDF Forensic Metrics] canvas.height: ${canvasHeight}`);
-          console.log(`[PDF Forensic Metrics] imgHeight: ${imgHeight}`);
-          console.log(`[PDF Forensic Metrics] pageHeight: ${pageHeight}`);
-          console.log(`[PDF Forensic Metrics] heightLeft: ${heightLeft}`);
-          console.log(`[PDF Forensic Metrics] pageCount: ${pageCount}`);
-          console.log(`[PDF Forensic Metrics] number of pages actually added: ${numberOfPagesActuallyAdded}`);
-          
-          // Determine if trailing height is less than 50px (At 1px = 190/800 = 0.2375mm, 50px maps to 11.875mm)
-          const thresholdPx = 50;
-          const thresholdMm = thresholdPx * (pageWidth / 800);
-          
-          if (numberOfPagesActuallyAdded > 1 && remainingHeight > 0 && remainingHeight < thresholdMm) {
-            console.log(`[PDF Blank Page Prevention] Remaining height (${remainingHeight.toFixed(3)}mm) is less than 50px equivalent (${thresholdMm.toFixed(3)}mm). Deleting final blank page added by standard loop...`);
-            pdf.deletePage(numberOfPagesActuallyAdded);
-            console.log(`[PDF Blank Page Prevention] Final page removed successfully. Actual page count: ${pdf.internal.getNumberOfPages()}`);
+          try {
+            // If it is a style tag, check textContent first for speed and cross-origin avoidance
+            if (el.tagName.toLowerCase() === 'style') {
+              cssText = el.textContent || '';
+            } else {
+              // Check sheet rules
+              const sheet = el.sheet as CSSStyleSheet | null;
+              if (sheet) {
+                const rules = Array.from(sheet.cssRules || sheet.rules);
+                rules.forEach(rule => {
+                  cssText += rule.cssText + '\n';
+                });
+              }
+            }
+          } catch (err) {
+            console.warn(`[PDF Sanitizer] Could not read CSS rules directly from sheet ${index}:`, err);
+            if (el.tagName.toLowerCase() === 'style') {
+              cssText = el.textContent || '';
+            }
           }
-        })
-        .save()
-        .then(() => {
-          restoreStyles();
-          showToast("PDF downloaded successfully!", "success");
-        })
-        .catch((err: any) => {
-          restoreStyles();
-          console.error("html2pdf generation error:", err);
-          showToast("Direct download failed. Initializing standard system print...", "info");
-          fallbackToPrint();
+
+          if (cssText && cssText.includes('oklch')) {
+            // Store the original backup & disabled state of this element
+            originalDisabledStates.set(el, el.disabled);
+            styleBackups.set(el, el.tagName.toLowerCase() === 'style' ? el.textContent : null);
+
+            // Replace all oklch() color declarations in the rules with standard rgb/rgba formulas
+            const sanitizedCss = cssText.replace(/oklch\(([^)]+)\)/g, (match, content) => {
+              try {
+                const parts = content.trim().split(/[\s/]+/);
+                if (parts.length >= 3) {
+                  let lStr = parts[0];
+                  let cStr = parts[1];
+                  let hStr = parts[2];
+                  let aStr = parts[3];
+
+                  let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
+                  let c = parseFloat(cStr);
+                  let h = parseFloat(hStr);
+                  let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
+
+                  if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
+                    return oklchToRgb(l, c, h, a);
+                  }
+                }
+                return 'rgb(100, 116, 139)';
+              } catch {
+                return 'rgb(100, 116, 139)';
+              }
+            });
+
+            // Disable the original stylesheet
+            el.disabled = true;
+
+            // Inject a temporary, fully sanitized style element with rgb colors
+            const tempStyle = document.createElement('style');
+            tempStyle.setAttribute('data-pdf-temp-style', 'true');
+            tempStyle.textContent = sanitizedCss;
+            document.head.appendChild(tempStyle);
+          }
         });
+
+        // Traversal sanitation of inline element style attributes that might contain oklch
+        try {
+          const allChildren = element.querySelectorAll('*');
+          allChildren.forEach((childEl: any) => {
+            if (childEl && childEl.style && childEl.style.cssText && childEl.style.cssText.includes('oklch')) {
+              inlineStyleElementsToRestore.set(childEl, childEl.style.cssText);
+              const originalInlineCss = childEl.style.cssText;
+              const sanitizedInlineCss = originalInlineCss.replace(/oklch\(([^)]+)\)/g, (match: string, content: string) => {
+                try {
+                  const parts = content.trim().split(/[\s/]+/);
+                  if (parts.length >= 3) {
+                    let lStr = parts[0];
+                    let cStr = parts[1];
+                    let hStr = parts[2];
+                    let aStr = parts[3];
+
+                    let l = lStr.endsWith('%') ? parseFloat(lStr) / 100 : parseFloat(lStr);
+                    let c = parseFloat(cStr);
+                    let h = parseFloat(hStr);
+                    let a = aStr ? (aStr.endsWith('%') ? parseFloat(aStr) / 100 : parseFloat(aStr)) : undefined;
+
+                    if (!isNaN(l) && !isNaN(c) && !isNaN(h)) {
+                      return oklchToRgb(l, c, h, a);
+                    }
+                  }
+                  return 'rgb(100, 116, 139)';
+                } catch {
+                  return 'rgb(100, 116, 139)';
+                }
+              });
+              childEl.style.cssText = sanitizedInlineCss;
+            }
+          });
+        } catch (e) {
+          console.warn("[PDF Sanitizer] Inline element traversal error handled safely:", e);
+        }
+
+        let canvasRef: any = null;
+        (window as any).html2pdf()
+          .set(options)
+          .from(element)
+          .toPdf()
+          .get('canvas')
+          .then((canvas: any) => {
+            canvasRef = canvas;
+          })
+          .get('pdf')
+          .then((pdf: any) => {
+            if (!canvasRef) return;
+            const canvasWidth = canvasRef.width;
+            const canvasHeight = canvasRef.height;
+            
+            const pageWidth = 190; // A4 width in mm minus margins (210 - 20)
+            const pageHeight = 277; // A4 height in mm minus margins (297 - 20)
+            
+            const imgWidth = pageWidth;
+            const imgHeight = imgWidth * (canvasHeight / canvasWidth);
+            const pageCount = Math.ceil(imgHeight / pageHeight);
+            
+            const numberOfPagesActuallyAdded = pdf.internal.getNumberOfPages();
+            const heightLeft = imgHeight - pageHeight;
+            
+            // Remaining image height on the last page in mm
+            const remainingHeight = imgHeight % pageHeight;
+            
+            // Requirements: Log the exact metrics for forensic logging
+            console.log(`[PDF Forensic Metrics] canvas width: ${canvasWidth}`);
+            console.log(`[PDF Forensic Metrics] canvas height: ${canvasHeight}`);
+            console.log(`[PDF Forensic Metrics] image width: ${imgWidth}`);
+            console.log(`[PDF Forensic Metrics] image height: ${imgHeight}`);
+            console.log(`[PDF Forensic Metrics] page height: ${pageHeight}`);
+            console.log(`[PDF Forensic Metrics] remaining height: ${remainingHeight}`);
+            console.log(`[PDF Forensic Metrics] page count: ${pageCount}`);
+            
+            // Additional required metrics structure
+            console.log(`[PDF Forensic Metrics] canvas.height: ${canvasHeight}`);
+            console.log(`[PDF Forensic Metrics] imgHeight: ${imgHeight}`);
+            console.log(`[PDF Forensic Metrics] pageHeight: ${pageHeight}`);
+            console.log(`[PDF Forensic Metrics] heightLeft: ${heightLeft}`);
+            console.log(`[PDF Forensic Metrics] pageCount: ${pageCount}`);
+            console.log(`[PDF Forensic Metrics] number of pages actually added: ${numberOfPagesActuallyAdded}`);
+            
+            // Determine if trailing height is less than 50px (At 1px = 190/800 = 0.2375mm, 50px maps to 11.875mm)
+            const thresholdPx = 50;
+            const thresholdMm = thresholdPx * (pageWidth / 800);
+            
+            if (numberOfPagesActuallyAdded > 1 && remainingHeight > 0 && remainingHeight < thresholdMm) {
+              console.log(`[PDF Blank Page Prevention] Remaining height (${remainingHeight.toFixed(3)}mm) is less than 50px equivalent (${thresholdMm.toFixed(3)}mm). Deleting final blank page added by standard loop...`);
+              pdf.deletePage(numberOfPagesActuallyAdded);
+              console.log(`[PDF Blank Page Prevention] Final page removed successfully. Actual page count: ${pdf.internal.getNumberOfPages()}`);
+            }
+          })
+          .save()
+          .then(() => {
+            restoreStylesWrapper();
+            showToast("PDF downloaded successfully!", "success");
+          })
+          .catch((err: any) => {
+            restoreStylesWrapper();
+            console.error("html2pdf generation error:", err);
+            showToast("Direct download failed. Initializing standard system print...", "info");
+            fallbackToPrint();
+          });
+      } catch (err: any) {
+        restoreStylesWrapper();
+        console.error("html2pdf generation setup error:", err);
+        showToast("Direct download failed. Initializing standard system print...", "info");
+        fallbackToPrint();
+      }
     };
 
     // @ts-ignore
